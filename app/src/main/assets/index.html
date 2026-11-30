@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>聚光听读</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+SC:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 安静、专注，像夜里只亮一盏灯的读词机
+   IDEA: 舞台追光——整段文字藏在黑暗里，只有正在读的那个词/意群被照亮
+   PICTURE: 屏幕中央的大号高亮词 + 右下角一根竖向"推子"调速
+   COLOUR and TYPE: 深墨蓝底、暖白字、珊瑚色光斑；Manrope 英文 / Noto Sans SC 中文
+   LAYOUT: 顶部细进度条与模式切换，中央舞台，右下推子，停止时中文浮现在词下方 */
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ec,#0c1419);--ink:light-dark(#141a1f,#f3efe8);--dim:light-dark(#7b848b,#6f7c85);--acc:#ff6b57;--panel:light-dark(#ffffff,#16222a);--line:light-dark(#d9d4cc,#24323b);--glow:light-dark(rgba(255,107,87,.14),rgba(255,107,87,.22))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,"Noto Sans SC",system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+#prog{position:fixed;top:0;left:0;right:0;height:3px;background:var(--line);z-index:3}
+#prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+header{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 14px) 16px 10px;z-index:2}
+.seg{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg button{border:0;background:none;color:var(--dim);font:600 15px "Noto Sans SC",sans-serif;padding:8px 16px;border-radius:999px;min-height:40px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#src{font-size:13px;color:var(--dim);flex:1;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 15px "Noto Sans SC",sans-serif;border-radius:999px;padding:8px 16px;min-height:44px;cursor:pointer}
+.btn:focus-visible,.seg button:focus-visible,#sl:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#stage{position:fixed;inset:0;display:grid;place-items:center;padding:90px 92px 120px 24px;text-align:center}
+#spot{position:absolute;width:min(90vw,620px);aspect-ratio:1;border-radius:50%;background:radial-gradient(closest-side,var(--glow),transparent);pointer-events:none;transition:opacity .4s}
+#word{position:relative;font-weight:800;letter-spacing:-.02em;line-height:1.08;text-wrap:balance;overflow-wrap:anywhere;font-size:clamp(52px,15vw,128px)}
+body.chunk #word{font-size:clamp(34px,8.6vw,72px)}
+#word.in{animation:pop .22s ease-out}
+@keyframes pop{from{opacity:.25;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}
+#zh{position:relative;margin-top:22px;font:600 clamp(20px,5.4vw,30px)/1.4 "Noto Sans SC",sans-serif;color:var(--acc);min-height:1.4em;opacity:0;transform:translateY(8px);transition:.25s}
+#zh small{display:block;font-size:15px;font-weight:400;color:var(--dim);margin-top:6px}
+body.stopped #zh{opacity:1;transform:none}
+#hint{position:fixed;left:24px;right:110px;bottom:calc(env(safe-area-inset-bottom) + 34px);font:14px/1.5 "Noto Sans SC",sans-serif;color:var(--dim)}
+#steps{position:fixed;left:16px;bottom:calc(env(safe-area-inset-bottom) + 130px);display:flex;gap:10px;opacity:0;pointer-events:none;transition:.2s}
+body.stopped #steps{opacity:1;pointer-events:auto}
+#steps .btn{width:52px;padding:0;font-size:22px}
+#sl{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom) + 28px);width:64px;height:min(56vh,440px);border-radius:32px;background:var(--panel);border:1px solid var(--line);touch-action:none;cursor:ns-resize;overflow:hidden}
+#fill{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,var(--acc),#ffa08f);opacity:.9}
+#knob{position:absolute;left:8px;right:8px;height:10px;border-radius:5px;background:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.3);transform:translateY(50%)}
+#lab{position:absolute;left:0;right:0;top:12px;text-align:center;font:800 15px Manrope,sans-serif;pointer-events:none;mix-blend-mode:difference;color:#fff}
+#stopz{position:absolute;left:0;right:0;bottom:0;height:5%;border-top:1px dashed var(--dim);opacity:.6}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:5}
+#sheet.on{display:flex}
+#box{background:var(--panel);width:min(640px,100%);max-height:92vh;overflow:auto;border-radius:22px 22px 0 0;padding:22px 20px calc(env(safe-area-inset-bottom) + 22px);user-select:text;-webkit-user-select:text}
+#box h2{margin:0 0 14px;font:600 22px/1.2 "Noto Sans SC",sans-serif}
+label{display:block;font:600 14px "Noto Sans SC",sans-serif;margin:14px 0 6px}
+textarea,input,select{width:100%;font:16px/1.5 Manrope,"Noto Sans SC",sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+textarea{min-height:150px;resize:vertical}
+.row{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+.row .btn{flex:1}
+.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.note{font:13px/1.55 "Noto Sans SC",sans-serif;color:var(--dim);margin:8px 0 0}
+#msg{font:14px/1.5 "Noto Sans SC",sans-serif;margin-top:12px;color:var(--acc);min-height:1.5em}
+@media (prefers-reduced-motion:reduce){#word.in{animation:none}#zh{transition:none}}
+</style>
+</head>
+<body class="chunk stopped">
+<div id="prog"><i></i></div>
+<header>
+  <div class="seg" role="group" aria-label="播放单位">
+    <button id="mWord" aria-pressed="false">单词</button>
+    <button id="mChunk" aria-pressed="true">意群</button>
+  </div>
+  <div id="src">系统语音</div>
+  <button class="btn" id="openSet">文本</button>
+</header>
+
+<main id="stage">
+  <div id="spot"></div>
+  <div>
+    <div id="word">Every morning,</div>
+    <div id="zh">每天早上</div>
+  </div>
+</main>
+
+<div id="steps"><button class="btn" id="prev" aria-label="上一个">‹</button><button class="btn" id="next" aria-label="下一个">›</button></div>
+<div id="hint">右下角推子往上推开始播放，越高越快；推到最底即停止，并显示当前内容的中文。</div>
+
+<div id="sl" role="slider" tabindex="0" aria-label="播放速度" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0">
+  <div id="stopz"></div><div id="fill"></div><div id="knob"></div><span id="lab">停</span>
+</div>
+
+<div id="sheet">
+  <div id="box">
+    <h2>文本与语音</h2>
+    <label for="txt">英文文本</label>
+    <textarea id="txt"></textarea>
+    <label for="key">OpenAI API Key</label>
+    <input id="key" type="password" autocomplete="off" placeholder="sk-…（只保存在本机浏览器）">
+    <label for="voice">声音</label>
+    <select id="voice"></select>
+    <p class="note">有 Key 时：用 gpt-4o-mini 切分意群并给出语境释义，gpt-4o-mini-tts 生成整段人声，再用 Whisper 取每个词的时间点，文字与声音严格同步，速度可在 0.3×–2.0× 之间无极变化。生成结果会缓存，同一段文字不重复花费。<br>没有 Key 或无法连网时：用手机系统语音按单词/意群朗读（无中文释义，示例文本除外）。Key 只保存在这台手机上。</p>
+    <div id="msg"></div>
+    <div class="row">
+      <button class="btn" id="sample">恢复示例</button>
+      <button class="btn" id="closeSet">取消</button>
+      <button class="btn pri" id="gen">生成</button>
+    </div>
+  </div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const VOICES=['nova','coral','shimmer','sage','alloy','ash','echo','fable','onyx'];
+const SAMPLE=[
+ ['Every|每个 morning,|早晨','每天早上'],
+ ['the|（定冠词）那 old|年老的 fisherman|渔夫','那位老渔夫'],
+ ['walked|走 down|沿着、向下 to|到 the|（定冠词） harbor|港口','走到港口'],
+ ['before|在……之前 the|（定冠词） sun|太阳 came|来 up.|向上（came＋up＝升起）','在太阳升起之前'],
+ ['He|他 liked|喜欢 the|（定冠词） quiet,|宁静','他喜欢那份宁静'],
+ ['the|（定冠词） smell|气味 of|……的 salt,|盐（海的咸味）','海水咸咸的气味'],
+ ['and|和 the|（定冠词） sound|声音 of|……的 water|水','还有水的声音'],
+ ['against|碰撞着、靠着 the|（定冠词） boats.|船（复数）','拍打着船只'],
+ ['Most|大多数 people|人们 in|在……里 the|（定冠词） village|村庄','村里的大多数人'],
+ ['were|是（过去时复数） still|仍然 asleep,|睡着的','都还在睡觉'],
+ ['but|但是 for|对于 him,|他','但对他来说'],
+ ['this|这 was|是 the|（定冠词） best|最好的 part|部分 of|……的 the|（定冠词） day.|一天','这是一天中最美好的时光']
+].map(([w,zh])=>({zh,words:w.split(' ').map(p=>{const [a,b]=p.split('|');return{w:a,zh:b}})}));
+const sampleText=()=>SAMPLE.map(c=>c.words.map(w=>w.w).join(' ')).join(' ');
+
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let db=null;
+function idb(){return new Promise(r=>{try{const q=indexedDB.open('spotlight',1);q.onupgradeneeded=()=>q.result.createObjectStore('c');q.onsuccess=()=>r(db=q.result);q.onerror=()=>r(null)}catch(e){r(null)}})}
+async function cget(k){if(!db)await idb();if(!db)return null;return new Promise(r=>{try{const q=db.transaction('c').objectStore('c').get(k);q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)}catch(e){r(null)}})}
+async function cput(k,v){if(!db)await idb();if(!db)return;try{db.transaction('c','readwrite').objectStore('c').put(v,k)}catch(e){}}
+const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h.toString(36)};
+
+const S={words:[],chunks:[],mode:ls.get('mode')||'chunk',src:'sys',audio:null,wi:0,uid:0,v:0,rate:0,playing:false,last:-1,ut:null,ended:false};
+
+function build(chunks){
+  S.words=[];S.chunks=[];
+  chunks.forEach((c,ci)=>{const a=S.words.length;c.words.forEach(w=>S.words.push({w:w.w,zh:w.zh||'',ci,s:null,e:null}));
+    S.chunks.push({text:c.words.map(w=>w.w).join(' '),zh:c.zh||'',a,b:S.words.length-1})});
+  S.wi=0;S.last=-1;S.ended=false;
+}
+const units=()=>S.mode==='word'?S.words.map((w,i)=>({text:w.w,zh:w.zh,a:i,b:i})):S.chunks;
+const uidx=()=>S.mode==='word'?S.wi:(S.words[S.wi]?S.words[S.wi].ci:0);
+
+function render(force){
+  const u=units()[uidx()];if(!u)return;
+  const i=uidx();
+  $('prog').firstChild.style.width=(S.words.length?((S.wi+1)/S.words.length*100):0)+'%';
+  if(i===S.last&&!force)return;
+  S.last=i;
+  const w=$('word');w.textContent=u.text;w.classList.remove('in');void w.offsetWidth;w.classList.add('in');
+  const zh=$('zh');zh.textContent=u.zh||'';
+  if(!u.zh){zh.textContent='';const s=document.createElement('small');s.textContent='（暂无释义：填入 OpenAI Key 生成后可显示中文）';zh.appendChild(s)}
+  else if(S.mode==='word'){const c=S.chunks[S.words[S.wi].ci];if(c&&c.zh){const s=document.createElement('small');s.textContent=c.text+' — '+c.zh;zh.appendChild(s)}}
+}
+
+/* ---------- 速度推子 ---------- */
+const STOP=.05;
+function setV(v,fromUser){
+  S.v=Math.max(0,Math.min(1,v));
+  const sl=$('sl');
+  $('fill').style.height=(S.v*100)+'%';$('knob').style.bottom=(S.v*100)+'%';
+  if(S.v<STOP){$('lab').textContent='停';sl.setAttribute('aria-valuenow','0');if(S.playing)stop()}
+  else{S.rate=.3+(S.v-STOP)/(1-STOP)*1.7;$('lab').textContent=S.rate.toFixed(2).replace(/0$/,'')+'×';sl.setAttribute('aria-valuenow',S.rate.toFixed(2));
+    if(S.audio)S.audio.playbackRate=S.rate;
+    if(!S.playing&&fromUser)play()}
+}
+function unlock(){
+  if(S.src==='ai'&&S.audio&&S.audio.paused&&!S.unlocked){const a=S.audio;a.muted=true;a.play().then(()=>{if(!S.playing)a.pause();a.muted=false}).catch(()=>{a.muted=false});S.unlocked=true}
+  if(S.src==='sys'&&!S.sysUnlocked&&!window.AndroidTTS){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}S.sysUnlocked=true}
+}
+{const sl=$('sl');let down=false;
+ const at=e=>{const r=sl.getBoundingClientRect();return 1-(e.clientY-r.top)/r.height};
+ sl.addEventListener('pointerdown',e=>{down=true;sl.setPointerCapture(e.pointerId);unlock();setV(at(e),true)});
+ sl.addEventListener('pointermove',e=>{if(down)setV(at(e),true)});
+ const up=()=>{down=false};sl.addEventListener('pointerup',up);sl.addEventListener('pointercancel',up);
+ sl.addEventListener('keydown',e=>{const d={ArrowUp:.05,ArrowRight:.05,ArrowDown:-.05,ArrowLeft:-.05}[e.key];if(d!==undefined){e.preventDefault();unlock();setV(S.v+d,true)}if(e.key==='Home'||e.key==='End'){e.preventDefault();setV(e.key==='End'?.6:0,true)}});
+}
+
+/* ---------- 播放 ---------- */
+function play(){
+  if(!S.words.length)return;
+  if(S.ended){S.wi=0;S.ended=false;S.last=-1;if(S.audio)S.audio.currentTime=0}
+  S.playing=true;document.body.classList.remove('stopped');render(true);
+  if(S.src==='ai'&&S.audio){
+    const a=S.audio;a.playbackRate=S.rate;
+    const w=S.words[S.wi];if(w&&w.s!=null&&(a.currentTime<w.s-.05||a.currentTime>w.e+.05))a.currentTime=w.s;
+    a.play().catch(()=>{});cancelAnimationFrame(S.raf);tick();
+  }else sysSpeak();
+}
+function stop(){
+  S.playing=false;cancelAnimationFrame(S.raf);
+  if(S.audio)S.audio.pause();
+  S.ut=null;try{if(window.AndroidTTS)AndroidTTS.stop();else speechSynthesis.cancel()}catch(e){}
+  document.body.classList.add('stopped');render(true);
+}
+function finish(){stop();S.ended=true;setV(0)}
+function tick(){
+  if(!S.playing)return;
+  const t=S.audio.currentTime,W=S.words;let i=S.wi;
+  while(i<W.length-1&&W[i+1].s<=t)i++;
+  while(i>0&&W[i].s>t)i--;
+  if(i!==S.wi){S.wi=i}render();
+  S.raf=requestAnimationFrame(tick);
+}
+let enVoice=null;
+function pickVoice(){try{const vs=speechSynthesis.getVoices().filter(v=>/^en(-|_)/i.test(v.lang));enVoice=vs.find(v=>/US/i.test(v.lang)&&/natural|enhanced|premium|google|samantha/i.test(v.name))||vs.find(v=>/US/i.test(v.lang))||vs[0]||null}catch(e){}}
+try{pickVoice();speechSynthesis.onvoiceschanged=pickVoice}catch(e){}
+function sysSpeak(){
+  const U=units(),i=uidx(),u=U[i];if(!u){finish();return}
+  S.wi=u.a;render();
+  const say=u.text.replace(/[^\w'\s-]/g,' ');
+  const next=()=>{const n=i+1;if(n<U.length){S.wi=U[n].a;sysSpeak()}else finish()};
+  if(window.AndroidTTS){
+    const id='u'+(++S.uid);S.ut=id;
+    window.__ttsDone=d=>{if(d===S.ut&&S.playing)next()};
+    if(!AndroidTTS.speak(say,S.rate,id)){$('hint').textContent='系统语音还没准备好，请稍后再试，或填入 OpenAI Key。';stop()}
+    return;
+  }
+  let ut;try{ut=new SpeechSynthesisUtterance(say)}catch(e){$('hint').textContent='此设备不支持系统语音，请填入 OpenAI Key。';stop();return}
+  ut.lang='en-US';if(enVoice)ut.voice=enVoice;ut.rate=S.rate;
+  ut.onend=()=>{if(!S.playing||S.ut!==ut)return;next()};
+  S.ut=ut;speechSynthesis.speak(ut);
+}
+function step(d){
+  const U=units();let i=uidx()+d;i=Math.max(0,Math.min(U.length-1,i));
+  S.wi=U[i].a;S.ended=false;
+  if(S.audio&&S.words[S.wi].s!=null)S.audio.currentTime=S.words[S.wi].s;
+  render(true);
+}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+
+function setMode(m){S.mode=m;ls.set('mode',m);document.body.classList.toggle('chunk',m==='chunk');
+  $('mWord').setAttribute('aria-pressed',m==='word');$('mChunk').setAttribute('aria-pressed',m==='chunk');
+  if(S.playing&&S.src==='sys'){S.ut=null;try{if(window.AndroidTTS)AndroidTTS.stop();else speechSynthesis.cancel()}catch(e){}sysSpeak()}render(true)}
+$('mWord').onclick=()=>setMode('word');$('mChunk').onclick=()=>setMode('chunk');
+
+/* ---------- 无 Key 时的意群切分 ---------- */
+const BRK=new Set('and but or so because when while if that which who where before after although though than as since until with without for to of in on at from about into through'.split(' '));
+function heuristic(text){
+  const toks=text.trim().split(/\s+/).filter(Boolean),out=[];let cur=[];
+  toks.forEach(t=>{const k=t.toLowerCase().replace(/[^a-z']/g,'');
+    if(cur.length>=3&&BRK.has(k)||cur.length>=6){out.push(cur);cur=[]}
+    cur.push({w:t,zh:''});if(/[,.;:!?]["')\]]?$/.test(t)){out.push(cur);cur=[]}});
+  if(cur.length)out.push(cur);
+  return out.map(words=>({zh:'',words}));
+}
+
+/* ---------- OpenAI ---------- */
+async function oa(path,key,body,json){
+  const r=await fetch('https://api.openai.com/v1/'+path,{method:'POST',headers:Object.assign({Authorization:'Bearer '+key},json?{'Content-Type':'application/json'}:{}),body:json?JSON.stringify(body):body});
+  if(!r.ok){let m=r.status+'';try{m=(await r.json()).error.message}catch(e){}throw new Error(m)}
+  return r;
+}
+async function analyze(text,key){
+  const r=await oa('chat/completions',key,{model:'gpt-4o-mini',response_format:{type:'json_object'},temperature:.2,messages:[
+    {role:'system',content:'You split English text into sense groups (意群) for Chinese learners of English listening. Return JSON: {"chunks":[{"zh":"该意群在语境中的简洁中文意思","words":[{"w":"原词（保留原有标点）","zh":"该词在此语境中的简短中文意思"}]}]}. Keep every word of the input exactly once, in order, unchanged, with punctuation attached as in the original. Sense groups are 2-6 words, split at natural pauses (phrases, clauses).'},
+    {role:'user',content:text}]},true);
+  const j=await r.json();const o=JSON.parse(j.choices[0].message.content);
+  if(!o.chunks||!o.chunks.length)throw new Error('意群分析结果为空');return o.chunks;
+}
+async function tts(text,key,voice){
+  const r=await oa('audio/speech',key,{model:'gpt-4o-mini-tts',voice,input:text,response_format:'mp3',instructions:'Read clearly and naturally, like an audiobook narrator, with gentle pauses between phrases.'},true);
+  return await r.blob();
+}
+async function stamps(blob,key){
+  const f=new FormData();f.append('file',blob,'audio.mp3');f.append('model','whisper-1');f.append('response_format','verbose_json');f.append('timestamp_granularities[]','word');f.append('language','en');
+  const r=await oa('audio/transcriptions',key,f,false);return (await r.json()).words||[];
+}
+const norm=s=>String(s).toLowerCase().replace(/[^a-z0-9']/g,'').replace(/'/g,'');
+function align(W,ts,dur){
+  let p=0;
+  W.forEach(w=>{w.s=w.e=null;const n=norm(w.w);if(!n)return;
+    for(let j=p;j<Math.min(ts.length,p+5);j++){if(norm(ts[j].word)===n){w.s=ts[j].start;w.e=ts[j].end;p=j+1;return}}});
+  const known=W.map((w,i)=>w.s!=null?i:-1).filter(i=>i>=0);
+  W.forEach((w,i)=>{if(w.s!=null)return;
+    const a=known.filter(k=>k<i).pop(),b=known.find(k=>k>i);
+    const t0=a!=null?W[a].e:0,t1=b!=null?W[b].s:dur,i0=a!=null?a:-1,i1=b!=null?b:W.length;
+    const f=(i-i0)/(i1-i0),g=(i+1-i0)/(i1-i0);w.s=t0+(t1-t0)*f;w.e=t0+(t1-t0)*g});
+}
+function useAudio(blob){
+  if(S.audio){S.audio.pause();URL.revokeObjectURL(S.audio.src)}
+  const a=new Audio(URL.createObjectURL(blob));a.preload='auto';a.preservesPitch=true;a.webkitPreservesPitch=true;
+  a.onended=()=>{if(S.playing){S.wi=S.words.length-1;finish()}};
+  S.audio=a;S.src='ai';S.unlocked=false;
+}
+function setSrc(){$('src').textContent=S.src==='ai'?'OpenAI · '+($('voice').value||'nova'):'系统语音'}
+
+const friendly=m=>/Incorrect API key|invalid_api_key|401/.test(m)?'API Key 不正确':/quota|429/.test(m)?'额度不足或请求太频繁':/country|region|403/.test(m)?'当前地区/账号无权访问：'+m:m;
+async function generate(){
+  const text=$('txt').value.trim().replace(/\s+/g,' '),key=$('key').value.trim(),voice=$('voice').value;
+  const msg=t=>$('msg').textContent=t;
+  if(!text){msg('请先输入英文文本');return}
+  if(text.length>4000){msg('文本超过 4000 字符，请分段使用');return}
+  ls.set('text',text);ls.set('key',key);ls.set('voice',voice);
+  stop();setV(0);
+  const isSample=text===sampleText();
+  if(!key){build(isSample?SAMPLE:heuristic(text));S.src='sys';if(S.audio){S.audio.pause();S.audio=null}setSrc();render(true);$('sheet').classList.remove('on');return}
+  const ck=hash(voice+'|'+text);
+  const hit=await cget(ck);
+  if(hit){applyCache(hit);$('sheet').classList.remove('on');return}
+  $('gen').disabled=true;
+  try{
+    msg('① 切分意群、生成释义…');const chunks=await analyze(text,key);
+    msg('② 生成 OpenAI 人声…');const blob=await tts(chunks.map(c=>c.words.map(w=>w.w).join(' ')).join(' '),key,voice);
+    msg('③ 对齐每个单词的时间…');const ts=await stamps(blob,key);
+    build(chunks);const dur=ts.length?ts[ts.length-1].end:0;align(S.words,ts,dur);
+    const rec={chunks,times:S.words.map(w=>[w.s,w.e]),blob};cput(ck,rec);ls.set('ck',ck);
+    useAudio(blob);setSrc();render(true);msg('');$('sheet').classList.remove('on');
+  }catch(e){
+    msg((e instanceof TypeError?'无法连接 OpenAI，请检查网络':'出错：'+friendly(e.message))+'。已改用系统语音。');
+    build(isSample?SAMPLE:heuristic(text));S.src='sys';S.audio=null;setSrc();render(true);
+  }finally{$('gen').disabled=false}
+}
+function applyCache(rec){build(rec.chunks);rec.times.forEach((t,i)=>{if(S.words[i]){S.words[i].s=t[0];S.words[i].e=t[1]}});useAudio(rec.blob);setSrc();render(true)}
+
+/* ---------- 设置面板 ---------- */
+$('voice').innerHTML=VOICES.map(v=>'<option>'+v+'</option>').join('');
+$('openSet').onclick=()=>{$('msg').textContent='';$('sheet').classList.add('on');stop();setV(0)};
+$('closeSet').onclick=()=>$('sheet').classList.remove('on');
+$('sheet').onclick=e=>{if(e.target===$('sheet'))$('sheet').classList.remove('on')};
+$('sample').onclick=()=>{$('txt').value=sampleText()};
+$('gen').onclick=generate;
+
+window.__pause=()=>{if(S.playing){stop();setV(0)}};
+window.__back=()=>{if($('sheet').classList.contains('on')){$('sheet').classList.remove('on');return true}return false};
+/* ---------- 启动 ---------- */
+(async()=>{
+  $('txt').value=ls.get('text')||sampleText();$('key').value=ls.get('key')||'';
+  const v=ls.get('voice');if(v&&VOICES.includes(v))$('voice').value=v;
+  setMode(S.mode);
+  const t=$('txt').value;build(t===sampleText()?SAMPLE:heuristic(t));
+  const ck=ls.get('ck');if(ck&&$('key').value){const rec=await cget(ck);if(rec&&rec.chunks.map(c=>c.words.map(w=>w.w).join(' ')).join(' ')===t.trim().replace(/\s+/g,' '))applyCache(rec)}
+  setSrc();setV(0);render(true);
+  if(!$('key').value&&!ls.get('seen')){ls.set('seen','1');$('sheet').classList.add('on')}
+})();
+}
+</script>
+</body>
+</html>
