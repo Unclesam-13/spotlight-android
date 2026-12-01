@@ -90,6 +90,7 @@ textarea{min-height:150px;resize:vertical}
     <h2>文本与语音</h2>
     <label for="txt">英文文本</label>
     <textarea id="txt"></textarea>
+    <p class="note" id="cnt"></p>
     <label for="key">OpenAI API Key</label>
     <input id="key" type="password" autocomplete="off" placeholder="sk-…（只保存在本机浏览器）">
     <label for="voice">声音</label>
@@ -265,7 +266,26 @@ async function tts(text,key,voice){
 }
 async function stamps(blob,key){
   const f=new FormData();f.append('file',blob,'audio.mp3');f.append('model','whisper-1');f.append('response_format','verbose_json');f.append('timestamp_granularities[]','word');f.append('language','en');
-  const r=await oa('audio/transcriptions',key,f,false);return (await r.json()).words||[];
+  const r=await oa('audio/transcriptions',key,f,false);const j=await r.json();return{words:j.words||[],duration:j.duration||0};
+}
+/* 长文：按句子切成不超过 SEG 字符的段，逐段生成后拼接 */
+const SEG=1500,MAXT=30000;
+function splitText(text,max){
+  const sents=text.match(/[^.!?]+[.!?]+["'”’)\]]*\s*|[^.!?]+$/g)||[text],out=[];let cur='';
+  for(let x of sents){
+    while(x.length>max){let k=x.lastIndexOf(' ',max);if(k<=0)k=max;if(cur.trim()){out.push(cur.trim());cur=''}out.push(x.slice(0,k).trim());x=x.slice(k)}
+    if(cur&&(cur+x).length>max){out.push(cur.trim());cur=''}
+    cur+=x;
+  }
+  if(cur.trim())out.push(cur.trim());return out.filter(Boolean);
+}
+async function audioDur(blob){
+  try{const C=window.AudioContext||window.webkitAudioContext,ac=new C();const b=await ac.decodeAudioData(await blob.arrayBuffer());try{ac.close()}catch(e){}return b.duration}catch(e){return 0}
+}
+async function pool(items,n,fn){
+  const res=new Array(items.length);let i=0;
+  await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{while(i<items.length){const k=i++;res[k]=await fn(items[k],k)}}));
+  return res;
 }
 const norm=s=>String(s).toLowerCase().replace(/[^a-z0-9']/g,'').replace(/'/g,'');
 function align(W,ts,dur){
@@ -291,7 +311,7 @@ async function generate(){
   const text=$('txt').value.trim().replace(/\s+/g,' '),key=$('key').value.trim(),voice=$('voice').value;
   const msg=t=>$('msg').textContent=t;
   if(!text){msg('请先输入英文文本');return}
-  if(text.length>4000){msg('文本超过 4000 字符，请分段使用');return}
+  if(text.length>MAXT){msg('文本超过 '+MAXT+' 字符（现在 '+text.length+'），请删短一些');return}
   ls.set('text',text);ls.set('key',key);ls.set('voice',voice);
   stop();setV(0);
   const isSample=text===sampleText();
@@ -301,11 +321,23 @@ async function generate(){
   if(hit){applyCache(hit);$('sheet').classList.remove('on');return}
   $('gen').disabled=true;
   try{
-    msg('① 切分意群、生成释义…');const chunks=await analyze(text,key);
-    msg('② 生成 OpenAI 人声…');const blob=await tts(chunks.map(c=>c.words.map(w=>w.w).join(' ')).join(' '),key,voice);
-    msg('③ 对齐每个单词的时间…');const ts=await stamps(blob,key);
-    build(chunks);const dur=ts.length?ts[ts.length-1].end:0;align(S.words,ts,dur);
-    const rec={chunks,times:S.words.map(w=>[w.s,w.e]),blob};cput(ck,rec);ls.set('ck',ck);
+    const segs=splitText(text,SEG),N=segs.length;let done=0;
+    const prog=()=>msg(N>1?'正在生成：已完成 '+done+' / '+N+' 段（意群释义 → 人声 → 单词对齐）…':'正在生成：意群释义 → 人声 → 单词对齐…');
+    prog();
+    const parts=await pool(segs,3,async seg=>{
+      const chunks=await analyze(seg,key);
+      const blob=await tts(chunks.map(c=>c.words.map(w=>w.w).join(' ')).join(' '),key,voice);
+      const ts=await stamps(blob,key);
+      const d=(await audioDur(blob))||ts.duration||(ts.words.length?ts.words[ts.words.length-1].end:0);
+      const tmp=[];chunks.forEach(c=>c.words.forEach(w=>tmp.push({w:w.w,s:null,e:null})));
+      align(tmp,ts.words,d);
+      done++;prog();return{chunks,blob,tmp,d};
+    });
+    const chunks=[],times=[],blobs=[];let off=0;
+    parts.forEach(p=>{p.chunks.forEach(c=>chunks.push(c));p.tmp.forEach(w=>times.push([w.s+off,w.e+off]));blobs.push(p.blob);off+=p.d});
+    const blob=new Blob(blobs,{type:'audio/mpeg'});
+    build(chunks);times.forEach((t,i)=>{if(S.words[i]){S.words[i].s=t[0];S.words[i].e=t[1]}});
+    const rec={chunks,times,blob};cput(ck,rec);ls.set('ck',ck);
     useAudio(blob);setSrc();render(true);msg('');$('sheet').classList.remove('on');
   }catch(e){
     msg((e instanceof TypeError?'无法连接 OpenAI，请检查网络':'出错：'+friendly(e.message))+'。已改用系统语音。');
@@ -319,8 +351,11 @@ $('voice').innerHTML=VOICES.map(v=>'<option>'+v+'</option>').join('');
 $('openSet').onclick=()=>{$('msg').textContent='';$('sheet').classList.add('on');stop();setV(0)};
 $('closeSet').onclick=()=>$('sheet').classList.remove('on');
 $('sheet').onclick=e=>{if(e.target===$('sheet'))$('sheet').classList.remove('on')};
-$('sample').onclick=()=>{$('txt').value=sampleText()};
+$('sample').onclick=()=>{$('txt').value=sampleText();count()};
 $('gen').onclick=generate;
+const count=()=>{const n=$('txt').value.trim().replace(/\s+/g,' ').length,m=n?splitText($('txt').value.trim().replace(/\s+/g,' '),SEG).length:0;
+  $('cnt').textContent=n+' 字符'+(m>1?'，将分 '+m+' 段生成后自动拼接':'')+(n>MAXT?'（超过上限 '+MAXT+'）':'')};
+$('txt').addEventListener('input',count);
 
 window.__pause=()=>{if(S.playing){stop();setV(0)}};
 window.__back=()=>{if($('sheet').classList.contains('on')){$('sheet').classList.remove('on');return true}return false};
@@ -331,7 +366,7 @@ window.__back=()=>{if($('sheet').classList.contains('on')){$('sheet').classList.
   setMode(S.mode);
   const t=$('txt').value;build(t===sampleText()?SAMPLE:heuristic(t));
   const ck=ls.get('ck');if(ck&&$('key').value){const rec=await cget(ck);if(rec&&rec.chunks.map(c=>c.words.map(w=>w.w).join(' ')).join(' ')===t.trim().replace(/\s+/g,' '))applyCache(rec)}
-  setSrc();setV(0);render(true);
+  setSrc();setV(0);render(true);count();
   if(!$('key').value&&!ls.get('seen')){ls.set('seen','1');$('sheet').classList.add('on')}
 })();
 }
